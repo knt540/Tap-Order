@@ -1,12 +1,13 @@
 /* Tap Order - offline cache */
-var CACHE = 'tap-order-v15';
+var CACHE = 'tap-order-v16';
 var SHELL = [
   './',
   './index.html',
   './manifest.json',
   './icon-180.png',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './privacy.html'
 ];
 
 self.addEventListener('install', function (e) {
@@ -31,8 +32,13 @@ self.addEventListener('activate', function (e) {
 
 // Cache-first, then network; successful network responses are stored so the
 // Google Fonts files are available on later offline launches too.
+// Only this site and Google Fonts are cached: ads and anything else go
+// straight to the network so they are never served stale.
+var CACHEABLE = [self.location.origin, 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
+
 self.addEventListener('fetch', function (e) {
   if (e.request.method !== 'GET') return;
+  if (CACHEABLE.indexOf(new URL(e.request.url).origin) < 0) return;
   e.respondWith(
     caches.match(e.request).then(function (hit) {
       if (hit) return hit;
