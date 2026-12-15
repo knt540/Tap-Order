@@ -2,6 +2,16 @@
 <meta name="google" content="notranslate">
 <script>document.documentElement.lang='ja';document.documentElement.translate=false;</script>
 <title>Tap Order</title>
+<meta name="description" content="数字を順に押す速さ、光ったマスと順番の記憶力。インストール不要、ブラウザですぐ遊べる脳トレゲーム。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tap Order">
+<meta property="og:title" content="Tap Order｜あなたの脳は、何ステージまで？">
+<meta property="og:description" content="数字を順に押す速さ、光ったマスと順番の記憶力。インストール不要、ブラウザですぐ遊べる脳トレゲーム。">
+<meta property="og:url" content="https://knt540.github.io/Tap-Order/">
+<meta property="og:image" content="https://knt540.github.io/Tap-Order/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0E1012">
 <meta name="mobile-web-app-capable" content="yes">
@@ -189,6 +199,19 @@ body{
 .ov-time{font-family:var(--fd);font-size:50px;font-weight:500;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .ov-meta{font-size:12px;color:var(--ink-dim)}
 .ov-best{font-size:12px;color:var(--brass);letter-spacing:.06em}
+.ov-share{display:flex;gap:8px;margin-top:12px}
+.share{
+  min-height:40px;padding:9px 16px;
+  background:transparent;
+  border:1px solid var(--brass-soft);
+  border-radius:99px;
+  color:var(--ink);
+  font-family:var(--fb);font-size:13px;font-weight:500;letter-spacing:.06em;
+  cursor:pointer;
+}
+.share.primary{background:var(--brass);border-color:var(--brass);color:#14161A;font-weight:700}
+.share:disabled{opacity:.35;cursor:default}
+.share:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
 
 /* 回答開始の合図 */
 .cue{
@@ -337,6 +360,10 @@ body{
         <span class="ov-time" id="ovTime">0.000</span>
         <span class="ov-meta" id="ovMeta">ミス 0 ／ 5×5</span>
         <span class="ov-best" id="ovBest"></span>
+        <div class="ov-share">
+          <button class="share primary" id="shareX">𝕏 でシェア</button>
+          <button class="share" id="shareMore" hidden>ほかのアプリ</button>
+        </div>
       </div>
     </div>
     <div class="cue" id="cue" hidden>Your turn</div>
@@ -562,6 +589,49 @@ body{
     if(e.key!=='Escape') return;
     if(!confirmEl.hidden) closeAbort(true);
     else if(!modal.hidden) closeHelp();
+  });
+
+  /* ---- 結果のシェア ---- */
+  var shareX=$('shareX'), shareMore=$('shareMore');
+  if(navigator.share) shareMore.hidden = false;
+
+  var MODE_EMOJI = { speed:'⚡', pattern:'✨', sequence:'🎵' };
+
+  function shareUrl(){ return location.origin + location.pathname.replace(/index\.html$/, ''); }
+
+  function shareText(){
+    var L = S.last;
+    if(!L) return '';
+    var lines = [ MODE_EMOJI[L.mode] + ' TAP ORDER｜' + MODE_INFO[L.mode].jp + ' ' + L.n + '×' + L.n ];
+    if(L.mode === 'speed'){
+      lines.push('⏱ ' + fmt(L.value) + '秒（ミス' + L.misses + '）' + (L.best ? ' 🏆自己ベスト' : ''));
+      lines.push('あなたは何秒で押し切れる？');
+    } else {
+      lines.push('STAGE ' + L.value + ' 到達' + (L.best ? ' 🏆自己ベスト' : ''));
+      var bar = '';
+      for(var i=0;i<Math.min(L.value, 10);i++) bar += '🟨';
+      if(L.value > 10) bar += ' +' + (L.value - 10);
+      lines.push(bar || '⬛');
+      lines.push('あなたは何ステージまでいける？');
+    }
+    lines.push('#TapOrder');
+    return lines.join('\n');
+  }
+
+  // 結果は最後のタップの直後に出るので、勢いで押してしまわないよう少しだけ待たせる
+  function lockShare(){
+    shareX.disabled = true; shareMore.disabled = true;
+    later(function(){ shareX.disabled = false; shareMore.disabled = false; }, 700);
+  }
+
+  shareX.addEventListener('click', function(){
+    var u = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(shareText()) +
+            '&url=' + encodeURIComponent(shareUrl());
+    window.open(u, '_blank', 'noopener');
+  });
+  shareMore.addEventListener('click', function(){
+    if(!navigator.share) return;
+    navigator.share({ text: shareText(), url: shareUrl() }).catch(function(){});
   });
 
   /* ---- クリア演出 ---- */
@@ -876,6 +946,8 @@ body{
     ovTime.textContent=fmt(ms);
     ovMeta.textContent='ミス ' + S.misses + ' ／ ' + S.n + '×' + S.n;
     ovBest.textContent = isBest ? '自己ベスト更新' : ('ベスト ' + fmt(prev) + ' s');
+    S.last = { mode:'speed', n:S.n, value:ms, misses:S.misses, best:isBest };
+    lockShare();
     setOverlay('result'); setPhase('result'); showBest();
     // 自己ベスト更新は最大級の演出にする
     var tier = isBest ? 4 : 1;
@@ -1006,6 +1078,8 @@ body{
     ovTime.textContent='STAGE ' + cleared;
     ovMeta.textContent='ミス ' + S.misses + ' ／ ' + S.n + '×' + S.n;
     ovBest.textContent = isBest ? '自己ベスト更新' : (prev===null ? '' : 'ベスト STAGE ' + prev);
+    S.last = { mode:S.mode, n:S.n, value:cleared, misses:S.misses, best:isBest };
+    lockShare();
     ovCount.classList.remove('txt');
     setOverlay('result'); setPhase('result'); showBest();
     sfx.over();
@@ -1120,6 +1194,8 @@ body{
     ovTime.textContent='STAGE ' + cleared;
     ovMeta.textContent='ミス ' + S.misses + ' ／ ' + S.n + '×' + S.n;
     ovBest.textContent = isBest ? '自己ベスト更新' : (prev===null ? '' : 'ベスト STAGE ' + prev);
+    S.last = { mode:S.mode, n:S.n, value:cleared, misses:S.misses, best:isBest };
+    lockShare();
     ovCount.classList.remove('txt');
     setOverlay('result'); setPhase('result'); showBest();
     sfx.over();
