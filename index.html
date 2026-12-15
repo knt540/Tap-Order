@@ -252,6 +252,21 @@ body{
 
 /* controls */
 .controls{display:flex;flex-direction:column;gap:10px}
+.daily{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  width:100%;padding:11px 14px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--r);
+  color:var(--ink-dim);
+  font-family:var(--fb);font-size:13px;letter-spacing:.04em;
+  cursor:pointer;text-align:left;
+}
+.daily .d-name{font-family:var(--fm);letter-spacing:.12em;color:var(--ink)}
+.daily .d-sub{font-size:12px}
+.daily[aria-pressed="true"]{border-color:var(--brass);background:rgba(198,169,107,.12)}
+.daily[aria-pressed="true"] .d-name{color:var(--brass)}
+.daily:disabled{opacity:.35;cursor:default}
 .sizes{display:flex;gap:6px}
 .size{
   flex:1;padding:10px 0;
@@ -371,6 +386,10 @@ body{
   </div>
 
   <div class="controls">
+    <button class="daily" id="daily" aria-pressed="false">
+      <span><span class="d-name" id="dName">DAILY</span>　今日のチャレンジ</span>
+      <span class="d-sub" id="dSub">5×5・全員同じ問題</span>
+    </button>
     <div class="sizes" id="sizes">
       <button class="size" data-n="3" aria-pressed="false">3 × 3</button>
       <button class="size" data-n="4" aria-pressed="false">4 × 4</button>
@@ -417,7 +436,8 @@ body{
       st1k=$('st1k'), st1v=$('st1v'), st2k=$('st2k'), st2v=$('st2v'), st3k=$('st3k'), st3v=$('st3v'),
       goBtn=$('go'), pauseBtn=$('pause'), abortBtn=$('abort'), runRow=$('runRow'), cue=$('cue'), fx=$('fx'), boardWrap=document.querySelector('.board-wrap'),
       sizesEl=$('sizes'), modesEl=document.querySelector('.modes'),
-      bestEl=$('best'), bestLabel=$('bestLabel');
+      bestEl=$('best'), bestLabel=$('bestLabel'),
+      dailyBtn=$('daily'), dName=$('dName'), dSub=$('dSub');
 
   var MAX_MISS = 3;
 
@@ -458,7 +478,8 @@ body{
     mode:'speed', n:5, phase:'idle', timers:[],
     next:1, misses:0, t0:0, raf:0, pauseAcc:0, resumeTo:null,   // 早押し
     stage:1, k:3, found:0, target:[],       // 図形メモリー
-    seq:[], step:0                          // 順番メモリー
+    seq:[], step:0,                         // 順番メモリー
+    daily:false, dayKey:'', freeN:5, rand:Math.random   // デイリー
   };
 
   /* ---- 効果音（WebAudioで合成。音源ファイルなしでオフラインでも鳴る） ---- */
@@ -602,17 +623,23 @@ body{
   function shareText(){
     var L = S.last;
     if(!L) return '';
-    var lines = [ MODE_EMOJI[L.mode] + ' TAP ORDER｜' + MODE_INFO[L.mode].jp + ' ' + L.n + '×' + L.n ];
+    var D = L.daily;
+    // デイリーは練習プレイ後でも「今日の記録（1回目）」をシェアする
+    var value = D ? D.value : L.value;
+    var lines = D
+      ? [ '📅 TAP ORDER Daily #' + D.no + '｜' + MODE_INFO[L.mode].jp ]
+      : [ MODE_EMOJI[L.mode] + ' TAP ORDER｜' + MODE_INFO[L.mode].jp + ' ' + L.n + '×' + L.n ];
+    var tail = D ? (D.streak > 1 ? ' 🔥' + D.streak + '日連続' : '') : (L.best ? ' 🏆自己ベスト' : '');
     if(L.mode === 'speed'){
-      lines.push('⏱ ' + fmt(L.value) + '秒（ミス' + L.misses + '）' + (L.best ? ' 🏆自己ベスト' : ''));
-      lines.push('あなたは何秒で押し切れる？');
+      lines.push('⏱ ' + fmt(value) + '秒' + (D ? '' : '（ミス' + L.misses + '）') + tail);
+      lines.push(D ? '今日の盤面はみんな同じ。あなたは何秒？' : 'あなたは何秒で押し切れる？');
     } else {
-      lines.push('STAGE ' + L.value + ' 到達' + (L.best ? ' 🏆自己ベスト' : ''));
+      lines.push('STAGE ' + value + ' 到達' + tail);
       var bar = '';
-      for(var i=0;i<Math.min(L.value, 10);i++) bar += '🟨';
-      if(L.value > 10) bar += ' +' + (L.value - 10);
+      for(var i=0;i<Math.min(value, 10);i++) bar += '🟨';
+      if(value > 10) bar += ' +' + (value - 10);
       lines.push(bar || '⬛');
-      lines.push('あなたは何ステージまでいける？');
+      lines.push(D ? '今日の問題はみんな同じ。何ステージいける？' : 'あなたは何ステージまでいける？');
     }
     lines.push('#TapOrder');
     return lines.join('\n');
@@ -754,6 +781,93 @@ body{
     return false;
   }
 
+  /* ---- デイリーチャレンジ ----
+     端末の日付ごとに乱数の種を固定し、全員が同じ盤面・同じ出題で遊ぶ。
+     その日の1回目の結果だけが「今日の記録」になり、2回目以降は練習扱い。 */
+  var DAILY_EPOCH = Date.UTC(2026, 11, 15);   // Daily #1
+
+  function dayKeyOf(d){
+    var m = d.getMonth()+1, dd = d.getDate();
+    return d.getFullYear() + '-' + (m<10?'0':'') + m + '-' + (dd<10?'0':'') + dd;
+  }
+  function today(){ return dayKeyOf(new Date()); }
+  function yesterday(){ var d = new Date(); d.setDate(d.getDate()-1); return dayKeyOf(d); }
+  function dailyNo(k){
+    var a = k.split('-');
+    return Math.round((Date.UTC(+a[0], +a[1]-1, +a[2]) - DAILY_EPOCH) / 86400000) + 1;
+  }
+
+  // 文字列から再現可能な乱数列を作る（xmur3 + mulberry32）
+  function rngFor(str){
+    var h = 1779033703 ^ str.length;
+    for(var i=0;i<str.length;i++){
+      h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+      h = (h << 13) | (h >>> 19);
+    }
+    h = Math.imul(h ^ (h >>> 16), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    var a = (h ^= h >>> 16) >>> 0;
+    return function(){
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function dailyKey(k, mode){ return 'tapOrder.daily.' + k + '.' + mode; }
+  function readDaily(k, mode){
+    try{ var v = localStorage.getItem(dailyKey(k, mode)); return v === null ? null : +v; }catch(e){ return null; }
+  }
+  function readStreak(){
+    try{ return JSON.parse(localStorage.getItem('tapOrder.daily.streak')) || { last:'', n:0 }; }
+    catch(e){ return { last:'', n:0 }; }
+  }
+  // その日最初のデイリー結果で連続日数を進める（どのモードでも1日1回）
+  function bumpStreak(k){
+    var st = readStreak();
+    if(st.last === k) return st.n;
+    st.n = (st.last === yesterday()) ? st.n + 1 : 1;
+    st.last = k;
+    try{ localStorage.setItem('tapOrder.daily.streak', JSON.stringify(st)); }catch(e){}
+    return st.n;
+  }
+  function liveStreak(){
+    var st = readStreak();
+    return (st.last === today() || st.last === yesterday()) ? st.n : 0;
+  }
+
+  // 結果を記録する。1回目なら今日の記録として保存
+  function dailyResult(value){
+    var prev = readDaily(S.dayKey, S.mode);
+    if(prev === null){
+      try{ localStorage.setItem(dailyKey(S.dayKey, S.mode), String(value)); }catch(e){}
+      return { first:true, value:value, no:dailyNo(S.dayKey), streak:bumpStreak(S.dayKey) };
+    }
+    return { first:false, value:prev, no:dailyNo(S.dayKey), streak:liveStreak() };
+  }
+
+  function fmtScore(mode, v){ return mode==='speed' ? (fmt(v) + ' s') : ('STAGE ' + v); }
+
+  // 結果画面の下段：デイリーなら今日の記録の扱いを表示
+  function dailyNote(d){
+    if(!d) return;
+    ovBest.textContent = d.first
+      ? ('今日の記録に登録' + (d.streak > 1 ? '　🔥' + d.streak + '日連続' : ''))
+      : ('練習プレイ（今日の記録 ' + fmtScore(S.mode, d.value) + '）');
+  }
+
+  function dailyUI(){
+    var k = today();
+    dName.textContent = 'DAILY #' + dailyNo(k);
+    var v = readDaily(k, S.mode);
+    var streak = liveStreak();
+    dSub.textContent = (v === null)
+      ? ('5×5・全員同じ問題' + (streak ? '　🔥' + streak : ''))
+      : ('記録 ' + fmtScore(S.mode, v) + (streak ? '　🔥' + streak : ''));
+    dailyBtn.setAttribute('aria-pressed', String(S.daily));
+  }
+
   /* ---- 共通 ---- */
   function fmt(ms){ return (ms/1000).toFixed(3); }
   function key(){ return 'tapOrder.best.' + S.mode + '.' + S.n; }
@@ -766,6 +880,14 @@ body{
   function each(list, fn){ Array.prototype.forEach.call(list, fn); }
 
   function showBest(){
+    if(S.daily){
+      var k = today(), v = readDaily(k, S.mode);
+      bestLabel.textContent = '今日の記録（Daily #' + dailyNo(k) + '）';
+      bestEl.textContent = (v === null) ? '未プレイ' : fmtScore(S.mode, v);
+      dailyUI();
+      return;
+    }
+    dailyUI();
     var b = readBest();
     bestLabel.textContent = 'ベスト（' + S.n + '×' + S.n + '）';
     if(b === null) bestEl.textContent = '—';
@@ -784,7 +906,7 @@ body{
     geometry();
     var total=S.n*S.n, nums=[], i, j, t;
     for(i=1;i<=total;i++) nums.push(i);
-    for(i=nums.length-1;i>0;i--){ j=Math.floor(Math.random()*(i+1)); t=nums[i]; nums[i]=nums[j]; nums[j]=t; }
+    for(i=nums.length-1;i>0;i--){ j=Math.floor(S.rand()*(i+1)); t=nums[i]; nums[i]=nums[j]; nums[j]=t; }
     board.textContent='';
     nums.forEach(function(v){
       var b=document.createElement('button');
@@ -808,7 +930,8 @@ body{
   function setPhase(p){
     S.phase=p;
     var running = (p!=='idle' && p!=='result');
-    each(sizesEl.querySelectorAll('.size'), function(b){ b.disabled=running; });
+    each(sizesEl.querySelectorAll('.size'), function(b){ b.disabled = running || S.daily; });
+    dailyBtn.disabled = running;
     each(modesEl.querySelectorAll('.mode'), function(b){
       if(b.dataset.mode) b.disabled = running;
     });
@@ -946,7 +1069,9 @@ body{
     ovTime.textContent=fmt(ms);
     ovMeta.textContent='ミス ' + S.misses + ' ／ ' + S.n + '×' + S.n;
     ovBest.textContent = isBest ? '自己ベスト更新' : ('ベスト ' + fmt(prev) + ' s');
-    S.last = { mode:'speed', n:S.n, value:ms, misses:S.misses, best:isBest };
+    S.last = { mode:'speed', n:S.n, value:ms, misses:S.misses, best:isBest,
+               daily: S.daily ? dailyResult(ms) : null };
+    dailyNote(S.last.daily);
     lockShare();
     setOverlay('result'); setPhase('result'); showBest();
     // 自己ベスト更新は最大級の演出にする
@@ -1020,8 +1145,9 @@ body{
     setPhase('show');
 
     var list = cells(), idx = [], i, j, t;
+    var r = S.daily ? rngFor(S.dayKey + '|pattern|' + S.stage + '|' + S.misses) : Math.random;
     for(i=0;i<list.length;i++) idx.push(i);
-    for(i=idx.length-1;i>0;i--){ j=Math.floor(Math.random()*(i+1)); t=idx[i]; idx[i]=idx[j]; idx[j]=t; }
+    for(i=idx.length-1;i>0;i--){ j=Math.floor(r()*(i+1)); t=idx[i]; idx[i]=idx[j]; idx[j]=t; }
     S.target = idx.slice(0, S.k);
 
     each(list, function(c){ c.className='cell'; });
@@ -1078,7 +1204,9 @@ body{
     ovTime.textContent='STAGE ' + cleared;
     ovMeta.textContent='ミス ' + S.misses + ' ／ ' + S.n + '×' + S.n;
     ovBest.textContent = isBest ? '自己ベスト更新' : (prev===null ? '' : 'ベスト STAGE ' + prev);
-    S.last = { mode:S.mode, n:S.n, value:cleared, misses:S.misses, best:isBest };
+    S.last = { mode:S.mode, n:S.n, value:cleared, misses:S.misses, best:isBest,
+               daily: S.daily ? dailyResult(cleared) : null };
+    dailyNote(S.last.daily);
     lockShare();
     ovCount.classList.remove('txt');
     setOverlay('result'); setPhase('result'); showBest();
@@ -1123,7 +1251,7 @@ body{
     var total = S.n * S.n;
     for(var c=0;c<count;c++){
       var last = S.seq.length ? S.seq[S.seq.length-1] : -1, i;
-      do { i = Math.floor(Math.random()*total); } while(total > 1 && i === last);
+      do { i = Math.floor(S.rand()*total); } while(total > 1 && i === last);
       S.seq.push(i);
     }
   }
@@ -1194,7 +1322,9 @@ body{
     ovTime.textContent='STAGE ' + cleared;
     ovMeta.textContent='ミス ' + S.misses + ' ／ ' + S.n + '×' + S.n;
     ovBest.textContent = isBest ? '自己ベスト更新' : (prev===null ? '' : 'ベスト STAGE ' + prev);
-    S.last = { mode:S.mode, n:S.n, value:cleared, misses:S.misses, best:isBest };
+    S.last = { mode:S.mode, n:S.n, value:cleared, misses:S.misses, best:isBest,
+               daily: S.daily ? dailyResult(cleared) : null };
+    dailyNote(S.last.daily);
     lockShare();
     ovCount.classList.remove('txt');
     setOverlay('result'); setPhase('result'); showBest();
@@ -1224,7 +1354,8 @@ body{
     fxClear();
     S.pauseAcc = 0; S.resumeTo = null;
     ovCount.classList.remove('txt');
-    ovReadyLabel.textContent = MODE_INFO[S.mode].jp;
+    S.rand = Math.random;
+    ovReadyLabel.textContent = (S.daily ? 'Daily #' + dailyNo(today()) + '　' : '') + MODE_INFO[S.mode].jp;
     if(S.mode==='speed') speedReset(); else if(S.mode==='pattern') patternReset(); else seqReset();
     setOverlay('ready');
     setPhase('idle');
@@ -1234,6 +1365,8 @@ body{
   function start(){
     clearTimers(); cancelAnimationFrame(S.raf);
     ovCount.classList.remove('txt');
+    S.dayKey = today();
+    S.rand = S.daily ? rngFor(S.dayKey + '|' + S.mode) : Math.random;
     if(S.mode==='speed') speedStart(); else if(S.mode==='pattern') patternStart(); else seqStart();
   }
 
@@ -1251,6 +1384,18 @@ body{
     if(!b || b.disabled) return;
     S.n=+b.dataset.n;
     each(sizesEl.querySelectorAll('.size'), function(x){ x.setAttribute('aria-pressed', String(x===b)); });
+    reset();
+  });
+
+  function setSizeButtons(){
+    each(sizesEl.querySelectorAll('.size'), function(x){ x.setAttribute('aria-pressed', String(+x.dataset.n === S.n)); });
+  }
+
+  dailyBtn.addEventListener('click', function(){
+    if(dailyBtn.disabled) return;
+    S.daily = !S.daily;
+    if(S.daily){ S.freeN = S.n; S.n = 5; } else { S.n = S.freeN; }
+    setSizeButtons();
     reset();
   });
 
