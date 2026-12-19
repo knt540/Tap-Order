@@ -3,3 +3,5 @@ docs/
 *.mp4
 promo/
 CLAUDE.md
+portal/
+.claude/
